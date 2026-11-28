@@ -98,3 +98,31 @@ def test_plain_http_base_url_is_rejected():
 
 def test_redact_key_ignores_params_that_only_end_in_key():
     assert redact_key("monkey=banana") == "monkey=banana"
+
+
+def test_httpx_request_logs_never_contain_the_key(caplog):
+    """R3-08: httpx logs each request URL at INFO, and the key is a URL parameter. The
+    reviewer's reproduction, with INFO turned on as a web server would."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[])
+
+    caplog.set_level("DEBUG", logger="httpx")
+    with make_client(handler) as client:
+        client.get_customers()
+    lines = [r.getMessage() for r in caplog.records if r.name == "httpx"]
+    assert any(line.startswith("HTTP Request: GET") for line in lines), lines
+    assert all(KEY not in line for line in lines)
+    assert any("key=***" in line for line in lines)
+
+
+def test_the_log_filter_is_installed_once():
+    import logging
+
+    from nessie_tools.client import HTTP_LOGGERS, _RedactKeyFilter, install_log_redaction
+
+    install_log_redaction()
+    install_log_redaction()
+    for name in HTTP_LOGGERS:
+        ours = [f for f in logging.getLogger(name).filters if isinstance(f, _RedactKeyFilter)]
+        assert len(ours) == 1

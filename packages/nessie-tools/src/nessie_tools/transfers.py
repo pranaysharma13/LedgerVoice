@@ -206,10 +206,16 @@ class TransferService:
         self, transfer_id: str, *, customer_id: str, expired: bool = False, reason: str = ""
     ) -> TransferRecord:
         """PENDING -> CANCELLED (or EXPIRED). Raises TransferRejected if not PENDING
-        or not this customer's transfer."""
+        or not this customer's transfer.
+
+        Takes both accounts' locks, like execution (R3-05): a cancel that arrives while
+        the transfer is executing waits, then finds it no longer PENDING, instead of
+        racing the execution's own status change."""
         record = self._require_pending(transfer_id, customer_id)
-        status = S.EXPIRED if expired else S.CANCELLED
-        return self._audit.transition(record.transfer_id, status, detail=_clip(reason))
+        with _account_locks(record.from_account, record.to_account):
+            record = self._require_pending(transfer_id, customer_id)  # re-read under the lock
+            status = S.EXPIRED if expired else S.CANCELLED
+            return self._audit.transition(record.transfer_id, status, detail=_clip(reason))
 
     # --- step 2: execute ---------------------------------------------------------
     def execute_pending(self, transfer_id: str, *, customer_id: str) -> TransferResult:

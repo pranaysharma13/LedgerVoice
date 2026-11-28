@@ -106,6 +106,8 @@ class AnthropicModel:
         kwargs = self.request(system=system, messages=messages, tools=tools)
         started = time.perf_counter()
         first_text: float | None = None
+        stream: Any = None
+        recorded = False  # exactly one ledger line per call, however it ends (R3-03)
         try:
             with self._client.messages.stream(**kwargs) as stream:
                 for event in stream:
@@ -114,11 +116,20 @@ class AnthropicModel:
                             first_text = time.perf_counter()
                         yield TextChunk(event.text)
                 final = stream.get_final_message()
+            usage = _usage(final.usage)
+            recorded = True
+            self._record(usage, started, first_text, stop_reason=final.stop_reason, error=None)
         except Exception as exc:
-            self._record({}, started, first_text, stop_reason=None, error=type(exc).__name__)
+            if not recorded:
+                recorded = True
+                error = type(exc).__name__
+                self._record(_partial(stream), started, first_text, stop_reason=None, error=error)
             raise
-        usage = {f: int(getattr(final.usage, f, 0) or 0) for f in USAGE_FIELDS}
-        self._record(usage, started, first_text, stop_reason=final.stop_reason, error=None)
+        finally:
+            if not recorded:  # closed early (barge-in, Ctrl-C): still billed
+                self._record(
+                    _partial(stream), started, first_text, stop_reason=None, error="interrupted"
+                )
         yield ModelResponse(_blocks(final.content), final.stop_reason, usage)
 
     def _record(
@@ -148,6 +159,23 @@ class AnthropicModel:
             latency_ms=(time.perf_counter() - started) * 1000,
             **meta,
         )
+
+
+def _usage(usage: Any) -> dict[str, int]:
+    return {f: int(getattr(usage, f, 0) or 0) for f in USAGE_FIELDS}
+
+
+def _partial(stream: Any) -> dict[str, int]:
+    """The usage the SDK has seen so far on a stream that didn't finish (the input
+    tokens arrive with the first event), or nothing if the stream never started."""
+    if stream is None:
+        return {}
+    try:
+        snapshot = stream.current_message_snapshot
+    except Exception:  # no message started yet
+        return {}
+    usage = getattr(snapshot, "usage", None)
+    return _usage(usage) if usage is not None else {}
 
 
 def _blocks(content: list[Any]) -> list[dict[str, Any]]:

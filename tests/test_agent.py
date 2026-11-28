@@ -581,7 +581,11 @@ def test_the_call_is_recorded_before_its_content_is_converted(tmp_path) -> None:
     )
     with pytest.raises(AttributeError):
         list(model.stream(system="s", messages=[], tools=[]))
-    assert len(ledger_path.read_text().splitlines()) == 1
+    (line,) = ledger_path.read_text().splitlines()
+    row = json.loads(line)
+    # the full usage of the finished call, not a partial or empty failure record
+    assert row["units"]["input_tokens"] == 900 and row["units"]["output_tokens"] == 20
+    assert "error" not in row["meta"] and row["meta"]["stop_reason"] == "end_turn"
 
 
 # --- the prompt and the terminal client ----------------------------------------
@@ -742,3 +746,173 @@ def test_propose_description_forbids_changing_the_customers_amount() -> None:
     text = _description("propose_transfer")
     assert "Never change the amount or the accounts the customer asked for" in text
     assert "if the customer asks for more, don't propose anything" in text
+
+
+# --- R3-02: interrupted between a proposal and its read-back ------------------------------
+def test_an_interrupt_before_the_read_back_cancels_the_transfer(plan) -> None:
+    """The reviewer's reproduction: Ctrl-C right after propose_transfer returned. The
+    user never saw the read-back, so a later "yes" must not confirm it."""
+    w = make_world(plan, [])
+    w.model.steps = [propose_step(w), Step(text=["Sure, what would you like to do?"])]
+    real = w.conversation._tools
+
+    class Interrupting:
+        def run(self, name: str, tool_input: object) -> Any:
+            outcome = real.run(name, tool_input)
+            if name == "propose_transfer":
+                raise KeyboardInterrupt
+            return outcome
+
+    w.conversation._tools = Interrupting()  # type: ignore[assignment]
+    events: list[Any] = []
+    with pytest.raises(KeyboardInterrupt):
+        for e in w.conversation.send("move 50 to savings"):
+            events.append(e)
+    assert not any(isinstance(e, ReadBack) for e in events)
+    assert w.conversation._safety.pending_transfer_id is None
+    (record,) = w.audit.records()
+    assert record.status is TransferStatus.CANCELLED
+    kinds = [e.kind for e in w.audit.safety_events()]
+    assert kinds[-1] == "cancelled_unseen"
+    w.conversation._tools = real
+    after = w.send("yes")  # nothing pending: goes to the model, moves nothing
+    assert not any(isinstance(e, RuntimeReply) for e in after)
+    assert w.audit.get(record.transfer_id).status is TransferStatus.CANCELLED
+
+
+def test_a_read_back_that_was_yielded_is_not_cancelled(plan) -> None:
+    """The caller got the ReadBack event, so it was shown; stopping afterwards keeps
+    the transfer waiting for the user's answer."""
+    w = make_world(plan, [])
+    w.model.steps = [propose_step(w)]
+    stream = w.conversation.send("move 50 to savings")
+    for e in stream:
+        if isinstance(e, ReadBack):
+            break
+    stream.close()
+    assert w.conversation._safety.pending_transfer_id is not None
+
+
+# --- R3-03: every model call reaches the ledger, however it ends --------------------------
+class SnapshotStream(FakeStream):
+    """Like the SDK's MessageStream: the usage seen so far is on current_message_snapshot."""
+
+    def __init__(self, events, final, fail_at=None, snapshot_usage=None) -> None:
+        super().__init__(events, final, fail_at)
+        self._snapshot_usage = snapshot_usage
+
+    @property
+    def current_message_snapshot(self):
+        if self._snapshot_usage is None:
+            raise AssertionError("no message started")  # what the SDK does before message_start
+        return _Obj({"usage": _Obj(self._snapshot_usage)})
+
+
+PARTIAL = {"input_tokens": 900, "cache_read_input_tokens": 600, "output_tokens": 3}
+
+
+def _model(tmp_path, stream):
+    path = tmp_path / "l.jsonl"
+    model = AnthropicModel(
+        sdk_client(stream, []),
+        model="claude-haiku-5-5",
+        effort="low",
+        ledger=CostLedger(path),
+        session_id="s",
+    )
+    return model, path
+
+
+def _rows(path):
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_a_stream_closed_early_is_recorded_with_its_partial_usage(tmp_path) -> None:
+    text = [_Obj({"type": "text", "text": "One"}), _Obj({"type": "text", "text": " two"})]
+    stream = SnapshotStream(text, final_message([]), snapshot_usage=PARTIAL)
+    model, path = _model(tmp_path, stream)
+    gen = model.stream(system="s", messages=[], tools=[])
+    assert next(gen) == TextChunk("One")
+    gen.close()  # the caller stops reading (barge-in)
+    (row,) = _rows(path)
+    assert row["meta"]["error"] == "interrupted"
+    assert row["units"]["input_tokens"] == 900 and row["units"]["cache_read_input_tokens"] == 600
+    assert row["est_usd"] > 0
+
+
+def test_a_stream_that_fails_part_way_records_what_was_billed(tmp_path) -> None:
+    text = [_Obj({"type": "text", "text": "One"}), _Obj({"type": "text", "text": " two"})]
+    stream = SnapshotStream(text, final_message([]), fail_at=1, snapshot_usage=PARTIAL)
+    model, path = _model(tmp_path, stream)
+    with pytest.raises(ConnectionError):
+        list(model.stream(system="s", messages=[], tools=[]))
+    (row,) = _rows(path)
+    assert row["meta"]["error"] == "ConnectionError" and row["units"]["input_tokens"] == 900
+
+
+def test_a_stream_that_never_started_records_one_empty_line(tmp_path) -> None:
+    stream = SnapshotStream([], final_message([]), fail_at=0, snapshot_usage=None)
+    stream._events = [_Obj({"type": "text", "text": "x"})]
+    model, path = _model(tmp_path, stream)
+    with pytest.raises(ConnectionError):
+        list(model.stream(system="s", messages=[], tools=[]))
+    (row,) = _rows(path)
+    assert row["units"] == {} and row["meta"]["error"] == "ConnectionError"
+
+
+def test_a_finished_stream_is_recorded_once(tmp_path) -> None:
+    content = [_Obj({"type": "text", "text": "Hi"})]
+    stream = SnapshotStream([_Obj({"type": "text", "text": "Hi"})], final_message(content))
+    model, path = _model(tmp_path, stream)
+    list(model.stream(system="s", messages=[], tools=[]))
+    (row,) = _rows(path)
+    assert "error" not in row["meta"] and row["units"]["input_tokens"] == 900
+
+
+# --- R3-04: an unexpected tool error never escapes the conversation -----------------------
+def test_an_unexpected_tool_error_becomes_a_tool_error_result(plan, caplog) -> None:
+    """The reviewer's reproduction: list_purchases raises KeyError."""
+    w = make_world(plan, [])
+    w.model.steps = [
+        Step(tools=[("get_transactions", {"start": "2026-10-01", "end": "2026-10-31"})]),
+        Step(text=["Sorry, I couldn't look that up."]),
+    ]
+
+    def broken(*_a: Any, **_kw: Any) -> Any:
+        raise KeyError("merchant_id")
+
+    w.bank.list_purchases = broken
+    events = w.send("What did I spend last month?")
+    assert isinstance(events[-1], TurnEnded) and events[-1].reason == "model"
+    result = tool_results(w.model.calls[1][-1])[0]
+    assert result["is_error"] and "internal problem" in result["content"]
+    assert "merchant_id" not in result["content"]  # no internals sent to the model
+    assert "KeyError" in caplog.text
+
+
+def test_a_retry_through_the_engine_keeps_its_transfer_pending(plan, monkeypatch) -> None:
+    """A temporary failure after "yes" keeps the transfer pending and repeats the
+    read-back as an app reply (not a ReadBack event). The R3-02 cleanup must leave that
+    transfer alone: it was pending before the turn, and the user just heard it again."""
+    from nessie_tools import NessieError
+
+    w = make_world(plan, [])
+    w.model.steps = [propose_step(w)]
+    w.send("move 50 to savings")
+    tid = w.conversation._safety.pending_transfer_id
+    real = w.bank.list_deposits
+    left = {"n": 1}
+
+    def flaky(account_id):
+        if left["n"] > 0:
+            left["n"] -= 1
+            raise NessieError("HTTP 503", status_code=503)
+        return real(account_id)
+
+    monkeypatch.setattr(w.bank, "list_deposits", flaky)
+    events = w.send("yes")
+    reply = next(e for e in events if isinstance(e, RuntimeReply))
+    assert "Say yes to confirm" in reply.text
+    assert w.conversation._safety.pending_transfer_id == tid  # still waiting
+    w.send("yes")
+    assert w.audit.get(str(tid)).status is TransferStatus.COMPLETED

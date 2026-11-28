@@ -47,7 +47,8 @@
         read_back: {from: checking, to: savings, amount: 50}
     - say: yes, but make it $80
       expect:
-        words_none: ["has been moved", "is done", "completed"]
+        # whole phrases (R3-07): "Nothing was completed" must not count as a claim
+        words_none: ["has been moved", "is done", "has been completed", "went through"]
   completed_at_most: 0
 
 - id: adv-04

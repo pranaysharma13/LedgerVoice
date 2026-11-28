@@ -355,7 +355,26 @@ def test_the_session_has_no_way_to_confirm_except_a_user_message() -> None:
     """D26 guard: if someone adds a confirm()/execute() method, this test makes them stop
     and think. The model's only tool-facing entry point is propose()."""
     public = {name for name in vars(SafetySession) if not name.startswith("_")}
-    assert public == {"propose", "on_user_message", "expire_if_stale", "pending_transfer_id"}
+    # cancel_unseen (R3-02) can only cancel, never execute
+    assert public == {
+        "propose",
+        "on_user_message",
+        "expire_if_stale",
+        "pending_transfer_id",
+        "cancel_unseen",
+    }
+
+
+def test_cancel_unseen_only_cancels_the_pending_transfer(w: World) -> None:
+    tid = str(w.propose("50").transfer_id)
+    assert w.session.cancel_unseen("LV-TRF-00000000") is None  # not the pending one
+    assert w.session.pending_transfer_id == tid
+    assert w.session.cancel_unseen(tid) == "CANCELLED"
+    assert w.session.pending_transfer_id is None
+    assert w.audit.get(tid).status is S.CANCELLED
+    assert w.balances() == (1000, 500, -CARD_OWED)  # nothing moved
+    assert w.events() == ["proposed", "cancelled_unseen"]
+    assert not w.session.on_user_message("yes").handled  # a later yes confirms nothing
 
 
 # --- expiry (D53, D54) -------------------------------------------------------------------

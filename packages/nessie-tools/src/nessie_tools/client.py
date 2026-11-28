@@ -8,6 +8,7 @@ The typed operations live in nessie_backend.py; this file only moves JSON.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -30,6 +31,41 @@ def redact_key(text: str, api_key: str | None = None) -> str:
     return _KEY_PARAM.sub(r"\1***", text)
 
 
+# httpx logs every request at INFO as "HTTP Request: GET <url>", and our key is in the
+# URL (R3-08). These are the loggers httpx 0.28 and httpcore 1.x log to; a filter on
+# each removes the key from every record, whatever level anyone sets later.
+HTTP_LOGGERS = (
+    "httpx",
+    "httpcore.connection",
+    "httpcore.http11",
+    "httpcore.http2",
+    "httpcore.proxy",
+    "httpcore.socks",
+)
+
+
+class _RedactKeyFilter(logging.Filter):
+    """Rewrites a log record so that no `key=` URL parameter survives in its text."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:  # a broken record: leave it to logging's own error handling
+            return True
+        clean = redact_key(message)
+        if clean != message:
+            record.msg, record.args = clean, None
+        return True
+
+
+def install_log_redaction() -> None:
+    """Idempotent: add the key filter to the HTTP libraries' loggers once."""
+    for name in HTTP_LOGGERS:
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, _RedactKeyFilter) for f in logger.filters):
+            logger.addFilter(_RedactKeyFilter())
+
+
 class NessieClient:
     def __init__(
         self,
@@ -49,6 +85,7 @@ class NessieClient:
             raise ValueError("Nessie API key is required")
         if not base_url.startswith("https://"):
             raise ValueError("Nessie base URL must use https:// (the API key is sent in the URL)")
+        install_log_redaction()  # before the first request can be logged (R3-08)
         self._api_key = api_key
         self._owns_http = http is None
         self._http = http or httpx.Client(

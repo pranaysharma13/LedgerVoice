@@ -86,6 +86,7 @@ class Event(StrEnum):
     EXECUTION_ERROR = "execution_error"  # an unexpected error while executing
     EXECUTED = "executed"  # execution ran; `outcome` says how it ended
     STATE_MISMATCH = "state_mismatch"  # a cancel found the transfer not cancellable
+    CANCELLED_UNSEEN = "cancelled_unseen"  # its read-back never reached the user (R3-02)
 
 
 @dataclass(frozen=True)
@@ -249,6 +250,20 @@ class SafetySession:
                 f"The transfer request ({_summary(pending.proposal)}) expired. "
                 f"{_moved_note(status)}"
             )
+
+    def cancel_unseen(self, transfer_id: str) -> str | None:
+        """For runtimes: the read-back of this pending transfer never reached the user
+        (the turn was interrupted between the proposal and its read-back, R3-02).
+        Cancel it, so a later "yes" can't confirm something the user never heard.
+        Returns the transfer's status afterwards, or None if it isn't the pending one."""
+        with self._lock:
+            pending = self._pending
+            if pending is None or pending.transfer_id != transfer_id:
+                return None
+            self._pending = None
+            status = self._cancel(transfer_id, "its read-back was never shown")
+            self._log_after(Event.CANCELLED_UNSEEN, transfer_id, outcome=status)
+            return status
 
     # --- execution -----------------------------------------------------------------
     def _execute(self, pending: _Pending) -> Intercept:

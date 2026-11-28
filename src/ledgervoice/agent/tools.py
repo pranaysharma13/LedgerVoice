@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import logging
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -49,6 +50,7 @@ from ledgervoice.safety.policy import describe
 from ledgervoice.seed.catalog import CATEGORIES
 
 MAX_ITEMS = 20
+log = logging.getLogger(__name__)
 UNKNOWN = "unknown"  # category and merchant name for a merchant that can't be found
 KINDS = ("spending", "income")
 
@@ -196,6 +198,12 @@ class BankTools:
             return _error(
                 "the bank could not be reached just now; tell the customer and suggest "
                 "trying again in a moment"
+            )
+        except Exception as exc:  # a bug or bad data: never crash the conversation (R3-04)
+            log.error("tool %s failed: %s", name, type(exc).__name__, exc_info=True)
+            return _error(
+                "that couldn't be looked up because of an internal problem; tell the "
+                "customer, and don't guess the answer"
             )
 
     # --- get_accounts ------------------------------------------------------------

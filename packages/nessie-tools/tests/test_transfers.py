@@ -768,3 +768,43 @@ def test_opposite_transfers_at_once_do_not_deadlock(bank, monkeypatch):
         t.join(5)
     assert sorted(done) == sorted([a_to_b.transfer_id, b_to_a.transfer_id]), "deadlocked"
     assert balances(bank) == (1010, 490)
+
+
+def test_a_cancel_during_execution_waits_and_is_refused(bank, monkeypatch):
+    """R3-05: cancel_pending takes the accounts' locks. A cancel that arrives while the
+    transfer executes waits for it, then finds it no longer PENDING. Without the lock
+    the cancel wins and execution fails with an AuditError instead."""
+    pending = bank.service.create_pending(bank.customer_id, bank.checking.id, bank.savings.id, 50)
+    in_check, cancel_done = threading.Event(), threading.Event()
+    real_check = bank.service._check_funds
+
+    def check_then_wait(src, amount):
+        real_check(src, amount)
+        in_check.set()
+        cancel_done.wait(0.5)  # an unlocked cancel would finish in this window
+
+    monkeypatch.setattr(bank.service, "_check_funds", check_then_wait)
+    outcome: dict[str, object] = {}
+
+    def cancel():
+        in_check.wait(5)
+        try:
+            outcome["cancel"] = bank.service.cancel_pending(
+                pending.transfer_id, customer_id=bank.customer_id
+            )
+        except Exception as exc:
+            outcome["cancel"] = exc
+        cancel_done.set()
+
+    t = threading.Thread(target=cancel)
+    t.start()
+    try:
+        outcome["execute"] = bank.service.execute_pending(
+            pending.transfer_id, customer_id=bank.customer_id
+        )
+    except Exception as exc:
+        outcome["execute"] = exc
+    t.join(10)
+    assert getattr(outcome["execute"], "status", None) is S.COMPLETED, outcome
+    assert isinstance(outcome["cancel"], TransferRejected), outcome
+    assert bank.audit.get(pending.transfer_id).status is S.COMPLETED

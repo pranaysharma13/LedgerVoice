@@ -3,7 +3,10 @@
 Jobs run in scenario order within each round (round 1 for every scenario, then round
 2, ...), so if the spending cap stops the eval early, the first rounds are complete.
 The cap stops *starting* runs; runs already in flight finish, so the total can go a
-little over it (at most `concurrency` runs).
+little over it (at most `concurrency` runs). It counts the usage of finished model
+calls only: a call that failed part-way is in the cost ledger (R3-03) but not in the
+cap (deferred in review cycle 3; the eval reads every stream to the end, so only API
+failures are missed).
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from dataclasses import dataclass
 from nessie_tools import BankBackend
 
 from ledgervoice.agent.model import ModelClient
+from ledgervoice.eval.expect import validate
 from ledgervoice.eval.report import run_cost
 from ledgervoice.eval.runner import RunBank, RunResult, run_scenario
 from ledgervoice.eval.scenarios import Scenario
@@ -81,6 +85,7 @@ def run_eval(
 ) -> list[RunResult]:
     if runs < 1 or concurrency < 1:
         raise ValueError("runs and concurrency must be at least 1")
+    validate(scenarios, truth)  # every reference resolves before anything runs (R3-06)
     jobs = [(s, run) for run in range(1, runs + 1) for s in scenarios]
     budget = _Budget(max_usd)
 
@@ -92,9 +97,16 @@ def run_eval(
         else:
             bank = bank_for(scenario.persona)
             try:
-                model = make_model(f"eval-{scenario.id}-r{run}", scenario, run)
+                hint = f"eval-{scenario.id}-r{run}"
+                model = make_model(hint, scenario, run)
                 result = run_scenario(
-                    scenario, run, bank=bank, truth=truth, model=model, model_name=model_name
+                    scenario,
+                    run,
+                    bank=bank,
+                    truth=truth,
+                    model=model,
+                    model_name=model_name,
+                    session_id=hint,
                 )
             finally:
                 bank.close()

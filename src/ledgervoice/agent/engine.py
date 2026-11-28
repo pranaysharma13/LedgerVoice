@@ -97,6 +97,10 @@ class Conversation:
         first: list[float] = []
         calls = 0
         reason = "error"
+        # R3-02: a transfer that becomes pending in this turn must reach the caller as a
+        # ReadBack event; if the turn stops before that, it is cancelled in `finally`
+        kept = self._safety.pending_transfer_id  # pending before this turn (a retry)
+        read_back_given = False
 
         def shown() -> None:
             if not first:
@@ -110,6 +114,7 @@ class Conversation:
         try:
             # 1. the safety session sees the message first, always (D26, V3-03)
             intercept = self._safety.on_user_message(text)
+            kept = self._safety.pending_transfer_id  # a retry keeps the transfer pending
             if intercept.handled:
                 reply = intercept.reply or SORRY
                 self._history.append(_user([_text(text)]))
@@ -187,6 +192,7 @@ class Conversation:
                     self._history.append(_assistant([_text(read_back[0])]))
                     shown()
                     reason = "read_back"
+                    read_back_given = True  # handed to the caller with this yield
                     yield ReadBack(read_back[0], read_back[1])
                     yield ended("read_back")
                     return
@@ -197,8 +203,21 @@ class Conversation:
             yield RuntimeReply(CALL_LIMIT)
             yield ended("call_limit")
         finally:
+            if not read_back_given:
+                self._cancel_unseen(kept)
             self._repair()
             self.turns.append(TurnRecord(source, reason, calls, first[0] if first else None))
+
+    def _cancel_unseen(self, kept: str | None) -> None:
+        """Interrupted (e.g. Ctrl-C, or an error) after a proposal but before its
+        read-back was handed out: the user never heard it, so it must not wait for a
+        "yes" (R3-02). A transfer kept pending from before this turn is left alone."""
+        try:
+            stray = self._safety.pending_transfer_id
+            if stray is not None and stray != kept:
+                self._safety.cancel_unseen(stray)
+        except Exception:
+            log.exception("could not cancel a transfer whose read-back was never shown")
 
     def _repair(self) -> None:
         """Keep the history valid if the caller stopped consuming events part-way:

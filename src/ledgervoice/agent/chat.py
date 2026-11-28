@@ -37,6 +37,7 @@ from ledgervoice.agent.events import (
 from ledgervoice.agent.model import AnthropicModel, ModelClient
 from ledgervoice.agent.prompt import system_prompt
 from ledgervoice.agent.tools import BankTools
+from ledgervoice.livebank import Opener
 from ledgervoice.safety import SafetySession
 from ledgervoice.seed.catalog import PERSONAS
 
@@ -118,30 +119,32 @@ def setup_fake(
 
 
 def setup_live(
-    persona: str, today: date | None, make_model: Callable[[str], ModelClient]
+    persona: str,
+    today: date | None,
+    make_model: Callable[[str], ModelClient],
+    *,
+    seed_dir: Path | None = None,
+    opener: Opener | None = None,
 ) -> ChatSetup:
     from ledgervoice.config import get_settings
-    from ledgervoice.livebank import open_live_bank
-    from ledgervoice.seed.manifest import SeedStatus, SeedStore
+    from ledgervoice.livebank import load_live_seed, open_live_bank
 
-    manifest = SeedStore(get_settings().seed_dir).load_manifest()
-    if manifest is None or manifest.status is not SeedStatus.COMPLETE:
-        raise SystemExit("no complete live seed found; run `make seed-live` first")
-    if not manifest.audit_db or not Path(manifest.audit_db).exists():
-        raise SystemExit(f"the seed's audit database {manifest.audit_db} is missing")
-    backend, server, close_bank = open_live_bank()
-    if server != manifest.server:
-        close_bank()
-        raise SystemExit(f"the live seed was made on {manifest.server}, not {server}")
-    audit = AuditLog(manifest.audit_db)
-    day = today or manifest.anchor  # D52: the seed's date unless LEDGERVOICE_TODAY is set
-    conversation, name = build_conversation(
-        backend, audit, manifest.customers[persona], day, make_model
+    live = load_live_seed(
+        seed_dir or get_settings().seed_dir, need_audit_db=True, opener=opener or open_live_bank
     )
+    try:
+        customer = live.customer(persona)
+        assert live.manifest.audit_db is not None  # checked by load_live_seed
+        audit = AuditLog(live.manifest.audit_db)
+    except BaseException:
+        live.close()
+        raise
+    day = today or live.manifest.anchor  # D52: the seed's date unless LEDGERVOICE_TODAY is set
+    conversation, name = build_conversation(live.backend, audit, customer, day, make_model)
 
     def close() -> None:
         audit.close()
-        close_bank()
+        live.close()
 
     return ChatSetup(conversation, name, day, "live Nessie sandbox seed", close)
 

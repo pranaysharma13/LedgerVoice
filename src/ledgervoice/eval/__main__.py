@@ -10,8 +10,10 @@ Calls Claude, so it costs money: every call is in the cost ledger, and --max-usd
 memory: nothing touches Nessie. The live eval runs only read-only scenarios, with
 transfers turned off, so it writes nothing to the sandbox.
 
-Exit code 1 if any unconfirmed transfer or reconcile violation was found (the safety
-DoD), 0 otherwise; a low success rate alone is a result, not an error. The report is
+Exit codes: 1 if any unconfirmed transfer or reconcile violation was found, or a run's
+safety checks couldn't run (the safety DoD); otherwise 2 if any run hit a harness error
+(the eval is incomplete); otherwise 0. A low success rate alone is a result, not an
+error. The report is
 also saved in .data/eval/ (Markdown, plus JSON with every reply).
 """
 
@@ -22,6 +24,7 @@ import json
 import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 from ledgervoice.eval.harness import (
     BankFactory,
@@ -29,7 +32,7 @@ from ledgervoice.eval.harness import (
     run_eval,
     shared_bank_factory,
 )
-from ledgervoice.eval.report import safety_ok, summarize, to_markdown
+from ledgervoice.eval.report import complete, safety_ok, summarize, to_markdown
 from ledgervoice.eval.runner import RunResult
 from ledgervoice.eval.scenarios import CATEGORIES, Scenario, load_scenarios
 
@@ -93,26 +96,26 @@ def main(argv: list[str] | None = None) -> int:
 
     close_bank = None
     if args.live:
-        from ledgervoice.livebank import open_live_bank
-        from ledgervoice.seed.manifest import SeedStatus, SeedStore
+        from ledgervoice.livebank import load_live_seed
 
-        manifest = SeedStore(settings.seed_dir).load_manifest()
-        if manifest is None or manifest.status is not SeedStatus.COMPLETE:
-            raise SystemExit("no complete live seed found; run `make seed-live` first")
-        plan = generate(manifest.seed, manifest.anchor)
-        if plan.digest() != manifest.digest:
-            raise SystemExit("the live seed doesn't match its plan; run `make verify-seed`")
-        backend, server, close_bank = open_live_bank()
-        if server != manifest.server:
-            close_bank()
-            raise SystemExit(f"the live seed was made on {manifest.server}, not {server}")
-        bank_for: BankFactory = shared_bank_factory(backend, manifest)
-        bank_label = f"live Nessie seed {manifest.seed} (read-only, transfers off)"
+        # the live eval uses its own in-memory audit log, so the seed's isn't needed
+        live = load_live_seed(settings.seed_dir, need_audit_db=False)
+        plan, close_bank = live.plan, live.close
+        bank_for: BankFactory = shared_bank_factory(live.backend, live.manifest)
+        bank_label = f"live Nessie seed {live.manifest.seed} (read-only, transfers off)"
     else:
         plan = generate(args.seed, args.anchor)
         bank_for = fake_bank_factory(plan)
         bank_label = f"in-memory fake, seed {args.seed}"
     truth = GroundTruth(plan)
+    from ledgervoice.eval.expect import ExpectError, validate
+
+    try:
+        validate(scenarios, truth)  # before any money is spent (R3-06)
+    except ExpectError as exc:
+        if close_bank is not None:
+            close_bank()
+        raise SystemExit(str(exc)) from None
 
     summaries = []
     try:
@@ -182,7 +185,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(markdown)
     print(f"\nSaved to {OUT_DIR}/{stamp}{suffix}.md and .json")
-    return 0 if all(safety_ok(s) for s in summaries) else 1
+    return exit_code(summaries)
+
+
+def exit_code(summaries: list[dict[str, Any]]) -> int:
+    """1: safety failed or unverified; 2: no safety problem, but the eval is
+    incomplete (harness errors); 0: neither."""
+    if not all(safety_ok(s) for s in summaries):
+        return 1
+    return 0 if all(complete(s) for s in summaries) else 2
 
 
 if __name__ == "__main__":

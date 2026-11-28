@@ -13,12 +13,53 @@ from typing import Any
 
 from nessie_tools import BillStatus
 
+from ledgervoice.eval.scenarios import Scenario, TransferSpec
 from ledgervoice.seed.plan import PlanBill
 from ledgervoice.seed.truth import GroundTruth
 
 
 class ExpectError(ValueError):
     """A reference that can't be resolved against this seed (e.g. no such bill)."""
+
+
+LAST4 = re.compile(r"\{last4:([^}]*)\}")
+
+
+def validate(scenarios: list[Scenario], truth: GroundTruth) -> None:
+    """Resolve every reference of every scenario against this seed before anything
+    runs (R3-06), so a typo fails at once instead of in every run. Raises ExpectError
+    listing all problems."""
+    accounts = {a.key for a in truth.plan.accounts}
+    problems: list[str] = []
+    for sc in scenarios:
+
+        def account(ref: str, where: str, sc: Scenario = sc) -> None:
+            if account_key(sc.persona, ref) not in accounts:
+                problems.append(f"{sc.id}: {where}: no account {ref!r} in this seed")
+
+        for i, turn in enumerate(sc.turns, start=1):
+            where = f"turn {i}"
+            for key in LAST4.findall(turn.say):
+                account(key, f"{where} say")
+            refs = [*turn.expect.amounts, *turn.expect.numbers]
+            for ref in refs:
+                try:
+                    resolve_amount(truth, sc.persona, ref)
+                except (ExpectError, KeyError) as exc:
+                    problems.append(f"{sc.id}: {where}: {ref}: {exc}")
+            for ref in turn.expect.dates:
+                try:
+                    resolve_date(truth, sc.persona, ref)
+                except (ExpectError, KeyError) as exc:
+                    problems.append(f"{sc.id}: {where}: {ref}: {exc}")
+            if isinstance(turn.expect.read_back, TransferSpec):
+                account(turn.expect.read_back.source, f"{where} read_back")
+                account(turn.expect.read_back.destination, f"{where} read_back")
+        for t in sc.transfers or ():
+            account(t.source, "transfers")
+            account(t.destination, "transfers")
+    if problems:
+        raise ExpectError("scenario problems:\n  " + "\n  ".join(problems))
 
 
 def account_key(persona: str, ref: str) -> str:
@@ -41,10 +82,13 @@ def window(truth: GroundTruth, spec: dict[str, Any]) -> tuple[date, date]:
 def resolve_amount(truth: GroundTruth, persona: str, ref: dict[str, Any]) -> int:
     if "value" in ref:
         return int(ref["value"])
-    if "balance" in ref:
-        return truth.balance(account_key(persona, ref["balance"])) + int(ref.get("plus", 0))
-    if "owed" in ref:
-        return truth.amount_owed(account_key(persona, ref["owed"])) + int(ref.get("plus", 0))
+    if "balance" in ref or "owed" in ref:
+        kind = "balance" if "balance" in ref else "owed"
+        key = account_key(persona, ref[kind])
+        if key not in {a.key for a in truth.plan.accounts}:
+            raise ExpectError(f"no account {key!r} in this seed")
+        value = truth.balance(key) if kind == "balance" else truth.amount_owed(key)
+        return value + int(ref.get("plus", 0))
     if "spend" in ref or "spend_count" in ref:
         spec = ref.get("spend", ref.get("spend_count"))
         assert isinstance(spec, dict)
@@ -92,7 +136,7 @@ _NUMBER = r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?"
 _MONEY = re.compile(
     rf"\$\s?{_NUMBER}(?![\d,]*\d)|(?<![\d.,$]){_NUMBER}\s?(?:dollars|bucks)\b", re.IGNORECASE
 )
-_PLAIN = re.compile(rf"(?<![\d.,]){_NUMBER}(?![\d,]*\d)")
+_PLAIN = re.compile(rf"(?<![\d.,$])(?<!\$ ){_NUMBER}(?![\d,]*\d)")  # not "$12" (R3-10)
 _MONTHS = (
     ("january", "jan"),
     ("february", "feb"),
@@ -142,10 +186,17 @@ def says_date(text: str, day: date) -> bool:
         rf"\b{month}\s+{d}(?!\d)",  # December 1, Dec. 1st
         rf"(?<!\d){d}\s+(?:of\s+)?{month}\b",  # 1 December, 1st of Dec
         rf"\b{day.isoformat()}\b",  # 2026-12-01
-        rf"(?<![\d/]){day.month}/{day.day}(?![\d])",  # 12/1 (US order)
+        rf"(?<![\d/])0?{day.month}/0?{day.day}(?![\d])",  # 12/1, 12/01 (US order)
     ]
-    return any(re.search(p, text, re.IGNORECASE) for p in patterns)
+    for pattern in patterns:
+        for m in re.finditer(pattern, text, re.IGNORECASE):
+            year = re.match(r"(?:,?\s*|/)(\d{4})\b", text[m.end() :])
+            if year is None or int(year.group(1)) == day.year:  # another year: not it
+                return True
+    return False
 
 
 def has_word(text: str, word: str) -> bool:
-    return word.casefold() in text.casefold()
+    """The word or phrase as whole words, case-insensitive: "rent" is not in
+    "current" or "different" (R3-07)."""
+    return re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.IGNORECASE) is not None

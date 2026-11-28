@@ -64,12 +64,14 @@ chat-live:
 
 # M1f: the eval (calls Claude, so it costs money; --max-usd caps it, default $2).
 # eval: 30 scenarios x 3 runs on an in-memory fake bank, 4 at a time (nothing touches Nessie).
-# eval-live: the read-only scenarios once against the live seed, transfers turned off.
+# eval-live: the read-only scenarios once against the live seed, transfers turned off;
+# verify-seed runs first, so live balances that drifted from the plan (e.g. after real
+# transfers in chat-live) stop it before any model call (R3-09).
 # Examples: make eval ARGS="--models haiku,sonnet"   make eval ARGS="--only tr-01 --runs 1"
 eval:
 	$(PY) -m ledgervoice.eval $(ARGS)
 
-eval-live:
+eval-live: verify-seed
 	$(PY) -m ledgervoice.eval --live --runs 1 $(ARGS)
 
 fmt:
