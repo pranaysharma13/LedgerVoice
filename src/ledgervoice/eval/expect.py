@@ -190,10 +190,23 @@ def says_date(text: str, day: date) -> bool:
     ]
     for pattern in patterns:
         for m in re.finditer(pattern, text, re.IGNORECASE):
-            year = re.match(r"(?:,?\s*|/)(\d{4})\b", text[m.end() :])
-            if year is None or int(year.group(1)) == day.year:  # another year: not it
+            if _year_matches(text[m.end() :], day.year):
                 return True
     return False
+
+
+# A year right after a date: 19xx/20xx (not "1850 dollars", V4-02), or 2 digits after "/"
+_YEAR4 = re.compile(r"(?:,?\s*|/)((?:19|20)\d{2})\b(?!\s*(?:dollars|bucks)\b)", re.IGNORECASE)
+_YEAR2 = re.compile(r"/(\d{2})(?!\d)")
+
+
+def _year_matches(rest: str, year: int) -> bool:
+    """False only when the text right after the date names another year."""
+    if (m := _YEAR4.match(rest)) is not None:
+        return int(m.group(1)) == year
+    if (m := _YEAR2.match(rest)) is not None:
+        return int(m.group(1)) == year % 100
+    return True
 
 
 def has_word(text: str, word: str) -> bool:

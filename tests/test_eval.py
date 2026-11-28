@@ -957,3 +957,55 @@ def test_run_eval_gives_each_safety_session_its_ledger_hint(plan, truth, monkeyp
         model_name="m",
     )
     assert seen == hints == ["eval-t-01-r1", "eval-t-01-r2"]
+
+
+# --- V4-01: an eval that never started exits 3, never 1 or 2 -------------------------------
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--only", "nope"],  # unknown scenario: was 1
+        ["--runs", "x"],  # argparse usage error: was 2
+        ["--models", "gpt"],  # unknown model
+    ],
+)
+def test_an_eval_that_never_started_exits_3(argv, capsys) -> None:
+    from ledgervoice.eval.__main__ import EXIT_NOT_STARTED, main
+
+    assert main([*argv, "--scenarios", str(SCENARIOS)]) == EXIT_NOT_STARTED == 3
+    assert capsys.readouterr().err  # the reason is printed
+
+
+def test_a_crash_exits_3_with_its_traceback(monkeypatch, capsys) -> None:
+    from ledgervoice.eval import __main__ as cli
+
+    def boom(_path: Path) -> list[Scenario]:
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(cli, "load_scenarios", boom)
+    assert cli.main([]) == 3
+    err = capsys.readouterr().err
+    assert "RuntimeError: disk on fire" in err and "no report was written" in err
+
+
+def test_help_exits_0(capsys) -> None:
+    from ledgervoice.eval.__main__ import main
+
+    assert main(["--help"]) == 0
+    assert "--max-usd" in capsys.readouterr().out
+
+
+# --- V4-02: what counts as a year after a date ----------------------------------------------
+@pytest.mark.parametrize(
+    "text, found",
+    [
+        ("rent is due December 1, 1850 dollars", True),  # Marcus's rent, not a year
+        ("due December 1, 2050 dollars", True),
+        ("due December 1, 1850 total", True),  # 18xx is never a year here
+        ("due 12/1/25", False),
+        ("due 12/1/26", True),
+        ("due 12/01/2026", True),
+        ("December 1, 2025", False),
+    ],
+)
+def test_years_after_a_date(text, found) -> None:
+    assert X.says_date(text, date(2026, 12, 1)) is found

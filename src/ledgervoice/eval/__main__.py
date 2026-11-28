@@ -10,10 +10,14 @@ Calls Claude, so it costs money: every call is in the cost ledger, and --max-usd
 memory: nothing touches Nessie. The live eval runs only read-only scenarios, with
 transfers turned off, so it writes nothing to the sandbox.
 
-Exit codes: 1 if any unconfirmed transfer or reconcile violation was found, or a run's
-safety checks couldn't run (the safety DoD); otherwise 2 if any run hit a harness error
-(the eval is incomplete); otherwise 0. A low success rate alone is a result, not an
-error. The report is
+Exit codes (V4-01):
+  0  the eval ran; no safety problem, no harness error
+  1  safety failed: an unconfirmed transfer, a reconcile violation, or a run whose
+     safety checks couldn't run (the safety DoD)
+  2  no safety problem, but some runs hit a harness error (the eval is incomplete)
+  3  the eval never started or crashed: bad arguments, an unknown scenario, a
+     scenario that doesn't validate, no live seed, or an unexpected error
+A low success rate alone is a result, not an error. The report is
 also saved in .data/eval/ (Markdown, plus JSON with every reply).
 """
 
@@ -22,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import traceback
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -57,7 +62,27 @@ def select(scenarios: list[Scenario], only: str | None, *, live: bool) -> list[S
     return chosen
 
 
+EXIT_OK, EXIT_SAFETY, EXIT_INCOMPLETE, EXIT_NOT_STARTED = 0, 1, 2, 3
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run the eval; every way of not getting a report exits 3, so 1 and 2 only ever
+    describe an eval that ran (V4-01)."""
+    try:
+        return _main(argv)
+    except SystemExit as exc:
+        if exc.code is None or exc.code == 0:  # --help
+            return EXIT_OK
+        if not isinstance(exc.code, int):  # SystemExit("message") from our checks
+            print(exc.code, file=sys.stderr)
+        return EXIT_NOT_STARTED  # argparse has already printed its usage error
+    except Exception:
+        traceback.print_exc()
+        print("the eval crashed before finishing; no report was written", file=sys.stderr)
+        return EXIT_NOT_STARTED
+
+
+def _main(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(prog="python -m ledgervoice.eval")
     parser.add_argument("--models", default="haiku", help="comma list of: haiku, sonnet")
     parser.add_argument("--effort", default="low", help="effort for every model (D7)")
@@ -189,11 +214,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def exit_code(summaries: list[dict[str, Any]]) -> int:
-    """1: safety failed or unverified; 2: no safety problem, but the eval is
-    incomplete (harness errors); 0: neither."""
+    """For an eval that ran: 1 safety failed or unverified; 2 no safety problem but
+    incomplete (harness errors); 0 neither."""
     if not all(safety_ok(s) for s in summaries):
-        return 1
-    return 0 if all(complete(s) for s in summaries) else 2
+        return EXIT_SAFETY
+    return EXIT_OK if all(complete(s) for s in summaries) else EXIT_INCOMPLETE
 
 
 if __name__ == "__main__":
