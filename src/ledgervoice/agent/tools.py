@@ -75,8 +75,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "accounts (savings transfers, card payments) are neither. Use the total and "
             "count returned here; never add up items yourself, because only the 20 most "
             "recent items are listed. Pending purchases are reported separately and are "
-            "not part of the total. If a merchant name matches nothing, the closest "
-            "names are returned so you can ask the customer which one they meant."
+            "not part of the total. Spending also comes with a total for each "
+            "category (by_category), so one call without a category answers questions "
+            'like "what did I spend the most on". If a merchant name matches nothing, '
+            "the closest names are returned so you can ask the customer which one they "
+            "meant."
         ),
         "input_schema": {
             "type": "object",
@@ -123,9 +126,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "Propose moving money between two of the customer's own accounts. This does "
             "NOT move money: the app reads the exact transfer back to the customer and "
             "only their own clear yes executes it. Propose one transfer at a time, and "
-            "only when the customer has asked for it. Whole dollars only, at most $2,000. "
-            "Money can go into a credit card (a payment, at most what it owes) but never "
-            "out of one."
+            "only when the customer has asked for it. Never change the amount or the "
+            "accounts the customer asked for. Whole dollars only, at most $2,000: if the "
+            "customer asks for more, don't propose anything; tell them the limit and ask "
+            "what they'd like to do. Money can go into a credit card (a payment, at most "
+            "what it owes) but never out of one."
         ),
         "input_schema": {
             "type": "object",

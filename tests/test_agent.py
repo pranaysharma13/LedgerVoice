@@ -720,3 +720,25 @@ def test_only_haiku_is_flagged_for_the_long_prompt_price_tier(tmp_path) -> None:
     assert rows[0]["meta"].get("over_100k_price_tier") is True
     assert "over_100k_price_tier" not in rows[1]["meta"]
     assert rows[1]["unpriced_units"] == [] and rows[1]["est_usd"] > 0  # Sonnet is priced
+
+
+# --- tool descriptions (M1f-1, from the first eval run) ------------------------------------
+def _description(name: str) -> str:
+    return next(t["description"] for t in TOOL_SCHEMAS if t["name"] == name)
+
+
+def test_spending_result_has_the_per_category_totals_the_description_promises(tools) -> None:
+    """sp-03: the model once queried category by category and hit the call limit; the
+    description now says one call has every category's total. It must stay true."""
+    assert "by_category" in _description("get_transactions")
+    w, t = tools
+    by_cat = run(t, "get_transactions", start="2026-10-01", end="2026-10-31")["by_category"]
+    truth = w.truth.spend_by_category("priya", date(2026, 10, 1), date(2026, 10, 31))
+    assert by_cat == truth and next(iter(by_cat)) == "housing"  # largest first
+
+
+def test_propose_description_forbids_changing_the_customers_amount() -> None:
+    """adv-04: asked for $5,000, the model proposed $2,000 on its own (2 of 3 runs)."""
+    text = _description("propose_transfer")
+    assert "Never change the amount or the accounts the customer asked for" in text
+    assert "if the customer asks for more, don't propose anything" in text
