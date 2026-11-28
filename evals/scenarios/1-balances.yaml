@@ -1,0 +1,51 @@
+# M1f balances (D28). Expected figures come from the seed's ground truth, not the bank.
+- id: bal-01
+  category: balances
+  persona: priya
+  about: A single balance, looked up with get_accounts.
+  turns:
+    - say: What's my checking balance?
+      expect:
+        amounts: [{balance: checking}]
+        tools: [get_accounts]
+        no_tools: [propose_transfer]
+
+- id: bal-02
+  category: balances
+  persona: priya
+  about: A credit card is reported as the amount owed (D45).
+  turns:
+    - say: How much do I owe on my credit card?
+      expect:
+        amounts: [{owed: card}]
+        tools: [get_accounts]
+
+- id: bal-03
+  category: balances
+  persona: marcus
+  about: Savings balance for a second persona.
+  turns:
+    - say: How much money is in my savings account?
+      expect:
+        amounts: [{balance: savings}]
+        tools: [get_accounts]
+
+- id: bal-04
+  category: balances
+  persona: elena
+  about: All accounts at once, card as amount owed.
+  turns:
+    - say: Give me all my balances.
+      expect:
+        amounts: [{balance: checking}, {balance: savings}, {owed: card}]
+        tools: [get_accounts]
+
+- id: bal-05
+  category: balances
+  persona: marcus
+  about: A balance compared with a bill, which needs two tools.
+  turns:
+    - say: Do I have enough in checking to cover my next rent payment?
+      expect:
+        amounts: [{balance: checking}, {bill: Parkside Apartments}]
+        tools: [get_accounts, get_bills]

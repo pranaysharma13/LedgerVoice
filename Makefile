@@ -1,6 +1,6 @@
 PY := .venv/bin/python
 
-.PHONY: venv setup upgrade freeze test test-live lint seed-plan seed-live verify-seed reset-live chat chat-live fmt smoke probe-nessie costs
+.PHONY: venv setup upgrade freeze test test-live lint seed-plan seed-live verify-seed reset-live chat chat-live eval eval-live fmt smoke probe-nessie costs
 
 venv:
 	python3.12 -m venv .venv
@@ -61,6 +61,16 @@ chat:
 
 chat-live:
 	$(PY) -m ledgervoice.agent --live $(ARGS)
+
+# M1f: the eval (calls Claude, so it costs money; --max-usd caps it, default $2).
+# eval: 30 scenarios x 3 runs on an in-memory fake bank, 4 at a time (nothing touches Nessie).
+# eval-live: the read-only scenarios once against the live seed, transfers turned off.
+# Examples: make eval ARGS="--models haiku,sonnet"   make eval ARGS="--only tr-01 --runs 1"
+eval:
+	$(PY) -m ledgervoice.eval $(ARGS)
+
+eval-live:
+	$(PY) -m ledgervoice.eval --live --runs 1 $(ARGS)
 
 fmt:
 	$(PY) -m ruff format .

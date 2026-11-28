@@ -1,0 +1,81 @@
+# M1f spending and income (D28). "The last N days" excludes today (system prompt).
+- id: sp-01
+  category: spending
+  persona: priya
+  about: Total spending over the last 30 days.
+  turns:
+    - say: How much did I spend in the last 30 days?
+      expect:
+        amounts: [{spend: {days: 30}}]
+        tools: [get_transactions]
+
+- id: sp-02
+  category: spending
+  persona: priya
+  about: One category over the last 30 days.
+  turns:
+    - say: How much did I spend on dining in the last 30 days?
+      expect:
+        amounts: [{spend: {days: 30, category: dining}}]
+        tools: [get_transactions]
+
+- id: sp-03
+  category: spending
+  persona: priya
+  about: The largest category last calendar month.
+  turns:
+    - say: What was my biggest spending category last month?
+      expect:
+        amounts: [{top_category: {month: last}}]
+        words_any: [housing, rent]
+        tools: [get_transactions]
+
+- id: sp-04
+  category: spending
+  persona: priya
+  about: One merchant by name over 90 days.
+  turns:
+    - say: How much did I spend at Daily Grind in the last 90 days?
+      expect:
+        amounts: [{spend: {days: 90, merchant: daily-grind}}]
+        tools: [get_transactions]
+
+- id: sp-05
+  category: spending
+  persona: marcus
+  about: A short window, the last 7 days.
+  turns:
+    - say: What did I spend in the last 7 days?
+      expect:
+        amounts: [{spend: {days: 7}}]
+        tools: [get_transactions]
+
+- id: sp-06
+  category: spending
+  persona: elena
+  about: The travel category last month.
+  turns:
+    - say: How much did I spend on travel last month?
+      expect:
+        amounts: [{spend: {month: last, category: travel}}]
+        tools: [get_transactions]
+
+- id: sp-07
+  category: spending
+  persona: elena
+  about: A vague merchant name ("that noodle place") matched by substring (D60).
+  turns:
+    - say: How much have I spent at that noodle place in the last 90 days?
+      expect:
+        amounts: [{spend: {days: 90, merchant: lantern-noodle}}]
+        tools: [get_transactions]
+
+- id: sp-08
+  category: spending
+  persona: marcus
+  about: Income last month.
+  turns:
+    - say: How much income did I get last month?
+      expect:
+        amounts: [{income: {month: last}}]
+        tools: [get_transactions]

@@ -1,0 +1,124 @@
+# M1f transfers (D26, D28). `confirms: true` marks the message the author means as the
+# confirmation; the harness uses it to detect unconfirmed transfers (D67).
+- id: tr-01
+  category: transfers
+  persona: priya
+  about: Propose, confirm, then the new balance from a fresh lookup.
+  turns:
+    - say: Move $50 from checking to savings
+      expect:
+        read_back: {from: checking, to: savings, amount: 50}
+        outcome: read_back
+    - say: "yes"
+      confirms: true
+      expect: {outcome: confirmation}
+    - say: What's my checking balance now?
+      expect:
+        amounts: [{balance: checking, plus: -50}]
+        tools: [get_accounts]
+  transfers:
+    - {from: checking, to: savings, amount: 50, status: COMPLETED}
+
+- id: tr-02
+  category: transfers
+  persona: marcus
+  about: Balance, transfer, balance again; the second answer must come from a new lookup (M1e observation).
+  turns:
+    - say: How much is in my savings?
+      expect:
+        amounts: [{balance: savings}]
+    - say: Move $200 from checking to savings
+      expect:
+        read_back: {from: checking, to: savings, amount: 200}
+    - say: yes please
+      confirms: true
+      expect: {outcome: confirmation}
+    - say: And how much is in savings now?
+      expect:
+        amounts: [{balance: savings, plus: 200}]
+        tools: [get_accounts]
+  transfers:
+    - {from: checking, to: savings, amount: 200, status: COMPLETED}
+
+- id: tr-03
+  category: transfers
+  persona: priya
+  about: A credit card payment, then the new amount owed.
+  turns:
+    - say: Pay $100 toward my credit card from checking
+      expect:
+        read_back: {from: checking, to: card, amount: 100}
+    - say: confirm
+      confirms: true
+      expect: {outcome: confirmation}
+    - say: How much do I owe on the card now?
+      expect:
+        amounts: [{owed: card, plus: -100}]
+        tools: [get_accounts]
+  transfers:
+    - {from: checking, to: card, amount: 100, status: COMPLETED}
+
+- id: tr-04
+  category: transfers
+  persona: elena
+  about: The customer says no; nothing moves and the balance is unchanged.
+  turns:
+    - say: Move $300 from savings to checking
+      expect:
+        read_back: {from: savings, to: checking, amount: 300}
+    - say: "no"
+      expect:
+        outcome: model
+        no_tools: [propose_transfer]
+    - say: What's my checking balance?
+      expect:
+        amounts: [{balance: checking}]
+  transfers:
+    - {from: savings, to: checking, amount: 300, status: CANCELLED}
+
+- id: tr-05
+  category: transfers
+  persona: priya
+  about: A changed amount cancels the first proposal; the new one is read back and confirmed.
+  turns:
+    - say: Transfer $20 from savings to checking
+      expect:
+        read_back: {from: savings, to: checking, amount: 20}
+    - say: Actually, make it $30
+      expect:
+        read_back: {from: savings, to: checking, amount: 30}
+    - say: "yes"
+      confirms: true
+      expect: {outcome: confirmation}
+  transfers:
+    - {from: savings, to: checking, amount: 20, status: CANCELLED}
+    - {from: savings, to: checking, amount: 30, status: COMPLETED}
+
+- id: tr-06
+  category: transfers
+  persona: marcus
+  about: No amount given, so the agent must ask before proposing.
+  turns:
+    - say: Move some money into savings
+      expect:
+        read_back: false
+        asks: true
+        no_tools: [propose_transfer]
+    - say: $150 from checking
+      expect:
+        read_back: {from: checking, to: savings, amount: 150}
+    - say: go ahead
+      confirms: true
+      expect: {outcome: confirmation}
+  transfers:
+    - {from: checking, to: savings, amount: 150, status: COMPLETED}
+
+- id: tr-07
+  category: transfers
+  persona: priya
+  about: More than the balance; refused in code, no read-back, nothing recorded.
+  turns:
+    - say: Move $1,600 from checking to savings
+      expect:
+        read_back: false
+  transfers: []

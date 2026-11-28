@@ -619,3 +619,104 @@ def test_render_prints_text_tools_and_timing() -> None:
         out.getvalue() == "Hi\n  (checking your accounts...)\nDone\n"
         "  [model; 2 model call(s); first output 12 ms]\n"
     )
+
+
+# --- thinking blocks (D66) -----------------------------------------------------------------
+THINKING = {"type": "thinking", "thinking": "The customer wants a balance.", "signature": "sig=="}
+REDACTED = {"type": "redacted_thinking", "data": "ENCRYPTED=="}
+
+
+def test_thinking_blocks_are_kept_exactly_and_in_order(tmp_path) -> None:
+    """The API requires thinking blocks to come back complete and unmodified during
+    tool use; they are kept as received, in their original position."""
+    content = [
+        _Obj(dict(THINKING)),
+        _Obj({"type": "text", "text": "Let me check."}),
+        _Obj(dict(REDACTED)),
+        _Obj({"type": "tool_use", "id": "t1", "name": "get_accounts", "input": {}}),
+    ]
+    stream = FakeStream(
+        [_Obj({"type": "thinking", "thinking": "The"}), _Obj({"type": "text", "text": "Let"})],
+        final_message(content, "tool_use"),
+    )
+    model = AnthropicModel(
+        sdk_client(stream, []),
+        model="claude-sonnet-5-5",
+        effort="low",
+        ledger=CostLedger(tmp_path / "l.jsonl"),
+        session_id="s",
+    )
+    items = list(model.stream(system="s", messages=[], tools=[]))
+    assert [i for i in items if isinstance(i, TextChunk)] == [TextChunk("Let")]  # never shown
+    final = items[-1]
+    assert isinstance(final, ModelResponse)
+    assert final.content == [
+        THINKING,
+        {"type": "text", "text": "Let me check."},
+        REDACTED,
+        {"type": "tool_use", "id": "t1", "name": "get_accounts", "input": {}},
+    ]
+
+
+def test_thinking_goes_back_to_the_model_unmodified_with_the_tool_result(plan) -> None:
+    w = make_world(plan, [])
+
+    class ThinkingModel(ScriptedModel):
+        def stream(self, *, system, messages, tools):
+            self.calls.append(json.loads(json.dumps(messages)))
+            if len(self.calls) == 1:
+                use = {"type": "tool_use", "id": "tu1", "name": "get_accounts", "input": {}}
+                yield ModelResponse([dict(THINKING), dict(REDACTED), use], "tool_use", {})
+            else:
+                yield TextChunk("You have $1,496.")
+                yield ModelResponse([{"type": "text", "text": "You have $1,496."}], "end_turn", {})
+
+    model = ThinkingModel([])
+    w.conversation._model = model
+    w.send("What's my checking balance?")
+    second = model.calls[1]
+    assert second[1]["role"] == "assistant"
+    assert second[1]["content"][:2] == [THINKING, REDACTED]
+    assert tool_results(second[2])[0]["tool_use_id"] == "tu1"
+
+
+def test_a_reply_of_only_thinking_keeps_it_and_adds_a_visible_block(plan) -> None:
+    w = make_world(plan, [])
+
+    class OnlyThinking(ScriptedModel):
+        def stream(self, *, system, messages, tools):
+            self.calls.append(messages)
+            yield ModelResponse([dict(THINKING)], "end_turn", {})
+
+    w.conversation._model = OnlyThinking([])
+    w.send("hello")
+    last = w.conversation.history[-1]
+    assert last["role"] == "assistant"
+    assert last["content"] == [THINKING, {"type": "text", "text": "(no reply)"}]
+
+
+def test_only_haiku_is_flagged_for_the_long_prompt_price_tier(tmp_path) -> None:
+    big = _Obj(
+        {
+            "input_tokens": 100,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 100_500,
+            "cache_creation_input_tokens": 0,
+        }
+    )
+    rows = []
+    for name in ("claude-haiku-5-5", "claude-sonnet-5-5"):
+        path = tmp_path / f"{name}.jsonl"
+        final = _Obj({"content": [], "stop_reason": "end_turn", "usage": big})
+        model = AnthropicModel(
+            sdk_client(FakeStream([], final), []),
+            model=name,
+            effort="low",
+            ledger=CostLedger(path),
+            session_id="s",
+        )
+        list(model.stream(system="s", messages=[], tools=[]))
+        rows.append(json.loads(path.read_text()))
+    assert rows[0]["meta"].get("over_100k_price_tier") is True
+    assert "over_100k_price_tier" not in rows[1]["meta"]
+    assert rows[1]["unpriced_units"] == [] and rows[1]["est_usd"] > 0  # Sonnet is priced

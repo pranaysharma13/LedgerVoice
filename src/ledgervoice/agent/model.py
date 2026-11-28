@@ -10,6 +10,12 @@ Request settings, fixed here:
 
 Every call is written to the cost ledger as soon as it returns, before its content
 is converted, and also when it fails (F-15), tagged with the session id.
+
+Thinking (D66): Claude 5 models (Haiku 5.5 and Sonnet 5.5 included) think by default.
+During tool use the API requires the thinking blocks of an assistant message to be
+sent back complete and unmodified, so `thinking` and `redacted_thinking` blocks are
+kept in the history exactly as received. They are never shown or spoken: only
+`text` stream events become TextChunks.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ from typing import Any, Protocol
 from ledgervoice.costs import CostLedger
 
 PRICE_TIER_LIMIT = 100_000  # Haiku 5.5 bills a request above this many input tokens higher
+TIERED_MODELS = ("claude-haiku-5-5",)  # Sonnet 5.5 has no long-context tier
 
 
 @dataclass(frozen=True)
@@ -132,7 +139,7 @@ class AnthropicModel:
         if error is not None:
             meta["error"] = error
         prompt = sum(usage.get(f, 0) for f in USAGE_FIELDS if f != "output_tokens")
-        if prompt > PRICE_TIER_LIMIT:
+        if prompt > PRICE_TIER_LIMIT and self.model in TIERED_MODELS:
             meta["over_100k_price_tier"] = True  # the estimate below is then too low
         self._ledger.record(
             f"anthropic/{self.model}",
@@ -144,7 +151,9 @@ class AnthropicModel:
 
 
 def _blocks(content: list[Any]) -> list[dict[str, Any]]:
-    """Keep only text and tool_use blocks, as plain dicts for the next request."""
+    """The blocks to keep, as plain dicts for the next request, in their original
+    order: text, tool_use, and thinking / redacted_thinking exactly as received (D66).
+    Anything else is dropped."""
     blocks: list[dict[str, Any]] = []
     for block in content:
         kind = getattr(block, "type", None)
@@ -155,4 +164,10 @@ def _blocks(content: list[Any]) -> list[dict[str, Any]]:
             blocks.append(
                 {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
             )
+        elif kind == "thinking":
+            blocks.append(
+                {"type": "thinking", "thinking": block.thinking, "signature": block.signature}
+            )
+        elif kind == "redacted_thinking":
+            blocks.append({"type": "redacted_thinking", "data": block.data})
     return blocks

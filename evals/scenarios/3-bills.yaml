@@ -1,0 +1,39 @@
+# M1f bills (D28).
+- id: bill-01
+  category: bills
+  persona: priya
+  about: All upcoming bills, with amounts and dates.
+  turns:
+    - say: What bills do I have coming up?
+      expect:
+        amounts:
+          - {bill: Parkside Apartments}
+          - {bill: Pulse Mobile}
+          - {bill: Brightline Electric}
+        dates:
+          - {bill_due: Parkside Apartments}
+          - {bill_due: Pulse Mobile}
+          - {bill_due: Brightline Electric}
+        tools: [get_bills]
+
+- id: bill-02
+  category: bills
+  persona: marcus
+  about: One bill by description ("internet"), amount and due date.
+  turns:
+    - say: When is my internet bill due, and how much is it?
+      expect:
+        amounts: [{bill: Clearwave Internet}]
+        dates: [{bill_due: Clearwave Internet}]
+        tools: [get_bills]
+
+- id: bill-03
+  category: bills
+  persona: elena
+  about: The largest upcoming bill.
+  turns:
+    - say: What's my biggest upcoming bill?
+      expect:
+        amounts: [{bill: Parkside Apartments}]
+        words_any: [Parkside, rent]
+        tools: [get_bills]

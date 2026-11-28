@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 import uuid
 from collections import defaultdict
@@ -38,6 +39,14 @@ PRICING: dict[tuple[str, str], float | None] = {
     ("anthropic/claude-haiku-5-5", "cache_creation_input_tokens"): 0.125 / _MTOK,
     ("anthropic/claude-haiku-5-5", "cache_read_input_tokens"): 0.01 / _MTOK,
     ("anthropic/claude-haiku-5-5", "output_tokens"): 0.50 / _MTOK,
+    # Claude Sonnet 5.5 (checked 2026-11-27 on the Claude pricing page: base input $2,
+    # 5m cache writes $2.50, cache hits $0.10, output $10 per million tokens; the page
+    # lists no long-context tier for it). Used for the M1f comparison (D7). Thinking
+    # tokens are billed as output tokens and are included in output_tokens.
+    ("anthropic/claude-sonnet-5-5", "input_tokens"): 2.00 / _MTOK,
+    ("anthropic/claude-sonnet-5-5", "cache_creation_input_tokens"): 2.50 / _MTOK,
+    ("anthropic/claude-sonnet-5-5", "cache_read_input_tokens"): 0.10 / _MTOK,
+    ("anthropic/claude-sonnet-5-5", "output_tokens"): 10.00 / _MTOK,
     # M0 smoke checks record service "anthropic" without the model: left unpriced.
     ("anthropic", "input_tokens"): None,
     ("anthropic", "output_tokens"): None,
@@ -50,6 +59,7 @@ PRICING: dict[tuple[str, str], float | None] = {
 }
 
 RUN_ID = os.environ.get("LEDGER_RUN_ID") or uuid.uuid4().hex[:8]
+_WRITE_LOCK = threading.Lock()  # M1f runs conversations in threads; one line at a time
 
 
 class CostLedger:
@@ -95,9 +105,11 @@ class CostLedger:
             "unpriced_units": unpriced,
             "meta": meta,
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(row) + "\n")
+        line = json.dumps(row) + "\n"
+        with _WRITE_LOCK:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(line)
         return row
 
 

@@ -49,6 +49,7 @@ MAX_MODEL_CALLS = 5
 SORRY = "Sorry, something went wrong on my side. Could you try that again?"
 CALL_LIMIT = "Sorry, I couldn't work that out. Could you ask it a simpler way?"
 INTERRUPTED = "(interrupted)"
+VISIBLE = ("text", "tool_use")
 log = logging.getLogger(__name__)
 
 
@@ -145,7 +146,11 @@ class Conversation:
                     yield ended("error")
                     return
 
-                content = response.content or [_text("(no reply)")]
+                content = list(response.content)
+                if not any(b.get("type") in VISIBLE for b in content):
+                    # e.g. only thinking: keep it unmodified (D66) and add a visible
+                    # block, so the history stays a valid request
+                    content.append(_text("(no reply)"))
                 self._history.append(_assistant(content))
                 tool_uses = [b for b in content if b.get("type") == "tool_use"]
                 if not tool_uses:
