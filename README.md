@@ -36,26 +36,26 @@ Other targets: `make test-live` (live contract tests and one real Claude call), 
 
 ```mermaid
 flowchart TB
-    you["You (typed messages)"] --> engine
+    you["You<br/>(typing)"] --> engine
     subgraph app["src/ledgervoice"]
-        engine["Conversation engine"]
-        safety["Safety session<br/>(read-back, confirmation)"]
-        tools["Bank tools<br/>(balances, spending, bills, propose transfer)"]
-        claude["Claude Haiku 5.5"]
+        engine["Conversation<br/>engine"]
+        safety["Safety<br/>session"]
+        tools["Bank tools"]
+        claude["Claude<br/>Haiku 5.5"]
         engine -- "every message, first" --> safety
         engine -- "streaming" --> claude
         engine -- "tool calls" --> tools
         tools -- "propose only" --> safety
     end
     subgraph lib["packages/nessie-tools"]
-        saga["Transfer saga, audit log,<br/>reconciliation, computed balances"]
+        saga["Transfer saga<br/>+ audit log"]
         backend["Bank backend"]
         saga --> backend
     end
     safety --> saga
     tools -- "reads" --> backend
-    backend --> nessie[("Nessie sandbox")]
-    backend --> fake[("In-memory fake")]
+    backend --> nessie[("Nessie<br/>sandbox")]
+    backend --> fake[("In-memory<br/>fake")]
 ```
 
 Each layer only talks to the one below it. The engine has no idea whether it is driven by the terminal, the eval or (later) a browser.
