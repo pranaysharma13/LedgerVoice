@@ -3,7 +3,7 @@
 Talk to your bank naturally: "What did I spend on dining last month?" "Move fifty dollars to savings."
 LedgerVoice is a banking agent built with Claude on top of the Capital One Nessie sandbox. Money only moves after your own clear "yes", and that rule is enforced in code, not by the prompt.
 
-> **Status: M1 (text agent) complete.** You can chat with it in the terminal today; voice (Cartesia speech-to-text and text-to-speech) comes next, in M2–M4.
+> **Status: M1 (text agent) complete; M2 (push-to-talk voice in the terminal) in progress.** Streaming voice in the browser comes in M3–M4.
 
 ## What works now
 - **Chat in the terminal** about your balances, spending (by category, merchant or date range), income and upcoming bills. Claude answers from tools, and every total is computed in code.
@@ -29,6 +29,14 @@ Needs Python 3.12.
     make chat-live            # chat over the live sandbox (transfers really move sandbox money)
     make eval-live            # the 16 read-only scenarios once, transfers turned off
     make reset-live           # deletes the seeded accounts
+
+**Voice, push-to-talk** (M2; needs `CARTESIA_API_KEY` too, and a microphone):
+
+    make talk ARGS="--anchor 2026-11-24"   # Enter to speak, Enter to stop, or type; the reply is spoken
+    make voice-report         # p50 / p95 of each step of every voice turn so far
+    make voice-eval           # 10 scenarios with the customer's turns as recorded audio
+
+macOS asks for microphone access for your terminal app the first time. `docs/m2-voice-checklist.md` is the by-hand check. Cartesia bills in credits; `make costs` shows an estimate.
 
 Other targets: `make test-live` (live contract tests and one real Claude call), `make costs` (the cost ledger), `make lint`. Run every command from the repo root.
 
@@ -96,7 +104,9 @@ An "unconfirmed transfer" is counted from three independent sources: the eval's 
     src/ledgervoice/safety/  proposals, amounts, yes-checking, the safety session
     src/ledgervoice/seed/    fictional customers: plan, ground truth, seeding and verification
     src/ledgervoice/eval/    eval harness and report
+    src/ledgervoice/voice/   Cartesia client, microphone and speaker, timed voice pipeline, voice eval
     evals/scenarios/         the 30 eval scenarios (YAML)
+    evals/voice/             the voice eval's customer audio (WAV) and its manifest
     tests/                   offline tests (live ones are marked and skipped by default)
     docs/decisions.md        decisions log
 
@@ -104,7 +114,7 @@ An "unconfirmed transfer" is counted from three independent sources: the eval's 
 LedgerVoice uses the Capital One Nessie hackathon sandbox: every customer, account and amount is fictional, and no real money or real financial data is involved. It is not a real bank and is not affiliated with Capital One.
 
 ## What's next
-- **M2:** a simple voice baseline (push-to-talk in the terminal) to measure end-to-end latency.
+- **M2 (in progress):** a simple voice baseline (push-to-talk in the terminal) to measure end-to-end latency.
 - **M3:** a browser app with voice and typing on the same page, streaming through Pipecat.
 - **M4:** interrupting the agent mid-sentence, spoken confirmation that only counts once the read-back has fully played, and fillers instead of long silences.
 - **M5:** fuzzy merchant search with Moss ("that coffee place near work").

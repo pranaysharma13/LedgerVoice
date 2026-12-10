@@ -11,6 +11,7 @@ dependencies = [
     "pydantic-settings>=2",
     "moss",
     "pyyaml",  # M1f eval scenarios
+    "sounddevice",  # M2 microphone and speaker (bundles PortAudio on macOS)
     "nessie-tools @ {root:uri}/packages/nessie-tools",
 ]
 

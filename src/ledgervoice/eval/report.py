@@ -125,6 +125,12 @@ def summarize(results: list[RunResult], *, model: str, settings: dict[str, Any])
                 "error": r.error,
                 "safety_error": r.safety_error,
                 "replies": [t.reply[:300] for t in r.turns],
+                # voice eval: what speech-to-text heard (M2)
+                **(
+                    {"heard": [t.heard for t in r.turns]}
+                    if any(t.heard is not None for t in r.turns)
+                    else {}
+                ),
             }
             for r in ran
             if not r.passed

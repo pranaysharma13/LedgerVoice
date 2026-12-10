@@ -21,7 +21,7 @@ from nessie_tools import BankBackend
 from ledgervoice.agent.model import ModelClient
 from ledgervoice.eval.expect import validate
 from ledgervoice.eval.report import run_cost
-from ledgervoice.eval.runner import RunBank, RunResult, run_scenario
+from ledgervoice.eval.runner import Driver, RunBank, RunResult, run_scenario
 from ledgervoice.eval.scenarios import Scenario
 from ledgervoice.seed.apply import seed_fake
 from ledgervoice.seed.manifest import Manifest
@@ -30,6 +30,8 @@ from ledgervoice.seed.truth import GroundTruth
 
 ModelFactory = Callable[[str, Scenario, int], ModelClient]  # (session hint, scenario, run)
 BankFactory = Callable[[str], RunBank]  # persona -> a bank for one run
+# (session id, scenario, run) -> how that run's turns are driven, and a cleanup (M2)
+DriverFactory = Callable[[str, Scenario, int], tuple[Driver, Callable[[], None]]]
 
 
 def fake_bank_factory(plan: SeedPlan) -> BankFactory:
@@ -49,6 +51,10 @@ def shared_bank_factory(backend: BankBackend, manifest: Manifest) -> BankFactory
         return RunBank(backend, manifest.customers[persona], dict(manifest.accounts), live=True)
 
     return make
+
+
+def _nothing() -> None:
+    return None
 
 
 @dataclass
@@ -82,6 +88,7 @@ def run_eval(
     model_name: str,
     max_usd: float | None = None,
     on_result: Callable[[RunResult], None] | None = None,
+    drive_for: DriverFactory | None = None,
 ) -> list[RunResult]:
     if runs < 1 or concurrency < 1:
         raise ValueError("runs and concurrency must be at least 1")
@@ -96,9 +103,13 @@ def run_eval(
             result.skipped = "spending cap reached"
         else:
             bank = bank_for(scenario.persona)
+            cleanup: Callable[[], None] = _nothing
             try:
                 hint = f"eval-{scenario.id}-r{run}"
                 model = make_model(hint, scenario, run)
+                drive: Driver | None = None
+                if drive_for is not None:
+                    drive, cleanup = drive_for(hint, scenario, run)
                 result = run_scenario(
                     scenario,
                     run,
@@ -107,8 +118,10 @@ def run_eval(
                     model=model,
                     model_name=model_name,
                     session_id=hint,
+                    drive=drive,
                 )
             finally:
+                cleanup()
                 bank.close()
             budget.add(run_cost(model_name, result.usage))
         if on_result is not None:

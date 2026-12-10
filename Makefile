@@ -1,6 +1,6 @@
 PY := .venv/bin/python
 
-.PHONY: venv setup upgrade freeze test test-live lint seed-plan seed-live verify-seed reset-live chat chat-live eval eval-live fmt smoke probe-nessie costs
+.PHONY: venv setup upgrade freeze test test-live lint seed-plan seed-live verify-seed reset-live chat chat-live talk talk-live voice-report voice-fixtures voice-eval eval eval-live fmt smoke probe-nessie costs
 
 venv:
 	python3.12 -m venv .venv
@@ -61,6 +61,25 @@ chat:
 
 chat-live:
 	$(PY) -m ledgervoice.agent --live $(ARGS)
+
+# M2: push-to-talk voice (Enter to speak, Enter to stop; or type). Calls Claude and
+# Cartesia; the timings of every turn go to .data/voice/turns.jsonl.
+talk:
+	$(PY) -m ledgervoice.voice $(ARGS)
+
+talk-live:
+	$(PY) -m ledgervoice.voice --live $(ARGS)
+
+voice-report:
+	$(PY) -m ledgervoice.voice.report $(ARGS)
+
+# M2 voice eval: the customer's turns as committed audio (evals/voice), spoken through
+# Cartesia STT -> agent -> Cartesia TTS on the fake bank. Costs Claude + Cartesia.
+voice-fixtures:
+	$(PY) -m ledgervoice.voice.fixtures $(ARGS)
+
+voice-eval:
+	$(PY) -m ledgervoice.voice.voiceeval $(ARGS)
 
 # M1f: the eval (calls Claude, so it costs money; --max-usd caps it, default $2).
 # eval: 30 scenarios x 3 runs on an in-memory fake bank, 4 at a time (nothing touches Nessie).

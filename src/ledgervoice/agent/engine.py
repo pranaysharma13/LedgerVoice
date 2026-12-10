@@ -50,6 +50,12 @@ SORRY = "Sorry, something went wrong on my side. Could you try that again?"
 CALL_LIMIT = "Sorry, I couldn't work that out. Could you ask it a simpler way?"
 INTERRUPTED = "(interrupted)"
 VISIBLE = ("text", "tool_use")
+# M2 (D73): a spoken message's reply is read aloud, so it must be plain sentences.
+# Sent as an app note on the message (not in the system prompt), so caching holds.
+SPOKEN_NOTE = (
+    "the customer is speaking, and your reply will be read aloud: answer in one to "
+    "three short, plain sentences, with no lists, headings or formatting"
+)
 log = logging.getLogger(__name__)
 
 
@@ -126,6 +132,8 @@ class Conversation:
             blocks = [_text(text)]
             if intercept.note:
                 blocks.insert(0, _text(f"[App note: {intercept.note}]"))
+            if source == "spoken":
+                blocks.insert(0, _text(f"[App note: {SPOKEN_NOTE}]"))
             self._history.append(_user(blocks))
 
             # 2. the model, with tools

@@ -121,6 +121,13 @@ class TurnResult:
     reason: str
     model_calls: int
     first_output_ms: float | None
+    heard: str | None = None  # voice eval: what speech-to-text made of `say` (M2)
+    voice: dict[str, Any] | None = None  # voice eval: the turn's step timings (M2)
+
+
+# One turn of a conversation: (conversation, the message, the scenario turn) -> result.
+# The default types the message; the voice eval (M2) speaks it instead.
+Driver = Callable[[Conversation, str, Turn], TurnResult]
 
 
 @dataclass
@@ -166,6 +173,7 @@ def run_scenario(
     model: ModelClient,
     model_name: str,
     session_id: str | None = None,
+    drive: Driver | None = None,
 ) -> RunResult:
     result = RunResult(scenario.id, scenario.category, run, model_name)
     started = time.perf_counter()
@@ -197,7 +205,7 @@ def run_scenario(
                 text = _fill(turn.say, bank, scenario.persona)
                 if turn.confirms and shown is not None:
                     confirmed_by_user.add(shown)
-                outcome = _drive(conversation, text, turn)
+                outcome = (drive or _drive)(conversation, text, turn)
                 result.turns.append(outcome)
                 shown = outcome.read_back_id
                 result.failures.extend(

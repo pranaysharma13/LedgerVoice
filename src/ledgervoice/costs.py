@@ -58,6 +58,17 @@ PRICING: dict[tuple[str, str], float | None] = {
     ("nessie", "requests"): 0.0,  # free sandbox
 }
 
+# Provider credits per single unit, for providers that bill in credits (M2, D73).
+# Cartesia, from the user's account dashboard (2026-12-10, free plan with granted
+# credits): text-to-speech 1 credit per character, speech-to-text 3 credits per second.
+# Cartesia's docs list batch ink-whisper at 1 credit per 2 seconds; the dashboard's
+# higher rate is used so the estimate is never too low. Credits have no dollar price
+# on the free plan, so these units stay unpriced in USD.
+CREDITS: dict[tuple[str, str], float] = {
+    ("cartesia", "tts_characters"): 1.0,
+    ("cartesia", "stt_audio_seconds"): 3.0,
+}
+
 RUN_ID = os.environ.get("LEDGER_RUN_ID") or uuid.uuid4().hex[:8]
 _WRITE_LOCK = threading.Lock()  # M1f runs conversations in threads; one line at a time
 
@@ -94,6 +105,7 @@ class CostLedger:
         **meta: Any,
     ) -> dict[str, Any]:
         usd, unpriced = self.estimate(service, units)
+        credits = estimate_credits(service, units)
         row = {
             "ts": time.time(),
             "run_id": self.run_id,
@@ -105,12 +117,22 @@ class CostLedger:
             "unpriced_units": unpriced,
             "meta": meta,
         }
+        if credits is not None:
+            row["est_credits"] = round(credits, 1)
         line = json.dumps(row) + "\n"
         with _WRITE_LOCK:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(line)
         return row
+
+
+def estimate_credits(service: str, units: dict[str, float]) -> float | None:
+    """Estimated provider credits, or None if the service doesn't bill in credits."""
+    rates = {unit: rate for (svc, unit), rate in CREDITS.items() if svc == service}
+    if not rates:
+        return None
+    return sum(rates.get(unit, 0.0) * amount for unit, amount in units.items())
 
 
 def summarize(path: Path) -> tuple[dict[str, dict[str, Any]], int]:
@@ -130,12 +152,19 @@ def summarize(path: Path) -> tuple[dict[str, dict[str, Any]], int]:
             continue
         t = totals.setdefault(
             row["service"],
-            {"calls": 0, "units": defaultdict(float), "est_usd": 0.0, "unpriced": set()},
+            {
+                "calls": 0,
+                "units": defaultdict(float),
+                "est_usd": 0.0,
+                "est_credits": 0.0,
+                "unpriced": set(),
+            },
         )
         t["calls"] += 1
         for unit, amount in row["units"].items():
             t["units"][unit] += amount
         t["est_usd"] += row["est_usd"]
+        t["est_credits"] += row.get("est_credits") or 0.0
         t["unpriced"].update(row["unpriced_units"])
     return totals, skipped
 
@@ -153,7 +182,8 @@ def main() -> None:
     for service, t in sorted(totals.items()):
         units = ", ".join(f"{k}={v:g}" for k, v in sorted(t["units"].items()))
         note = f"  (unpriced: {', '.join(sorted(t['unpriced']))})" if t["unpriced"] else ""
-        print(f"{service:<10} calls={t['calls']:<4} ${t['est_usd']:.4f}  {units}{note}")
+        credits = f"  ~{t['est_credits']:,.0f} credits" if t["est_credits"] else ""
+        print(f"{service:<10} calls={t['calls']:<4} ${t['est_usd']:.4f}{credits}  {units}{note}")
 
 
 if __name__ == "__main__":

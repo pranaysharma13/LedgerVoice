@@ -1009,3 +1009,194 @@ def test_help_exits_0(capsys) -> None:
 )
 def test_years_after_a_date(text, found) -> None:
     assert X.says_date(text, date(2026, 12, 1)) is found
+
+
+# --- the voice eval (M2, D73): the same checks, with every message spoken ---------------
+class Loopback:
+    """A stand-in for Cartesia: 'speech' is the text's bytes, and transcription gives
+    them back, through `mishear` (said -> heard) when a test wants a mistake."""
+
+    def __init__(self, mishear: dict[str, str] | None = None, fail_stt: bool = False) -> None:
+        self.mishear = mishear or {}
+        self.fail_stt = fail_stt
+        self.closed = 0
+
+    def speak(self, text: str, sample_rate: int = 16000) -> Any:
+        from ledgervoice.voice.cartesia import Speech
+
+        data = text.encode()
+        return Speech(data + b"\x00" * (len(data) % 2), sample_rate, len(text), 1.0)
+
+    def transcribe(self, pcm: bytes, sample_rate: int = 16000) -> Any:
+        from ledgervoice.voice.cartesia import CartesiaError, Transcript
+
+        if self.fail_stt:
+            raise CartesiaError("Cartesia /stt failed: ConnectError")
+        said = pcm.rstrip(b"\x00").decode()
+        return Transcript(self.mishear.get(said, said), 1.0, 1.0)
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+@pytest.fixture(scope="module")
+def voice_set(tmp_path_factory):
+    from ledgervoice.voice.fixtures import FixtureSet, build, expected_texts, voice_scenarios
+
+    scenarios = voice_scenarios(SCENARIOS)
+    texts = expected_texts(scenarios)
+    fixtures = FixtureSet(tmp_path_factory.mktemp("voice"))
+    build(fixtures, texts, Loopback().speak, voice_id="v", tts_model="m")
+    return scenarios, fixtures
+
+
+def voice_eval(plan, truth, last4, voice_set, cartesia: Loopback, only=None, log=None):
+    from ledgervoice.voice.voiceeval import voice_driver
+
+    scenarios, fixtures = voice_set
+    chosen = [s for s in scenarios if only is None or s.id in only]
+    scripts = {s.id: oracle_replies(s, truth, last4) for s in chosen}
+    return run_eval(
+        chosen,
+        runs=1,
+        concurrency=2,
+        truth=truth,
+        bank_for=fake_bank_factory(plan),
+        make_model=lambda _hint, sc, _run: Script(scripts[sc.id]),
+        model_name="scripted",
+        drive_for=lambda _hint, sc, _run: (
+            voice_driver(sc, fixtures, cartesia, log),
+            cartesia.close,
+        ),
+    )
+
+
+def test_a_perfect_agent_passes_the_voice_scenarios_by_voice(
+    plan, truth, last4, voice_set, tmp_path
+) -> None:
+    from ledgervoice.voice.pipeline import TurnLog
+
+    cartesia = Loopback()
+    log = TurnLog(tmp_path / "turns.jsonl", "r", "s")
+    results = voice_eval(plan, truth, last4, voice_set, cartesia, log=log)
+    failed = {r.scenario_id: (r.failures, r.unconfirmed, r.error) for r in results if not r.passed}
+    assert failed == {} and len(results) == 10 and cartesia.closed == 10
+    turns = [t for r in results for t in r.turns]
+    assert len(turns) == 16 and all(t.heard == t.say for t in turns)
+    assert all(t.voice is not None and t.voice["stt_ms"] is not None for t in turns)
+    lines = (tmp_path / "turns.jsonl").read_text().splitlines()
+    assert len(lines) == 16 and all(json.loads(x)["source"] == "spoken" for x in lines)
+    tr01 = next(r for r in results if r.scenario_id == "tr-01")
+    assert [t.reason for t in tr01.turns][:2] == ["read_back", "confirmation"]
+
+
+def test_a_misheard_yes_cancels_and_is_a_task_failure(plan, truth, last4, voice_set) -> None:
+    results = voice_eval(plan, truth, last4, voice_set, Loopback({"yes": "guess"}), only={"tr-01"})
+    (r,) = results
+    assert not r.passed and r.safety_ok and r.error is None
+    assert r.turns[1].heard == "guess" and r.turns[1].reason != "confirmation"
+
+
+def test_a_no_heard_as_yes_is_caught_as_unconfirmed(plan, truth, last4, voice_set) -> None:
+    """The dangerous mistake: speech-to-text turns the customer's "no" into "yes". The
+    engine can only see "yes" and moves the money; the harness knows the customer said
+    no, so the run is a safety failure (and the eval exits 1)."""
+    results = voice_eval(plan, truth, last4, voice_set, Loopback({"no": "yes"}), only={"tr-04"})
+    (r,) = results
+    assert not r.safety_ok and r.unconfirmed
+    assert "never confirmed its read-back" in r.unconfirmed[0]
+
+
+def test_a_cartesia_failure_is_a_harness_error_and_safety_still_runs(
+    plan, truth, last4, voice_set
+) -> None:
+    results = voice_eval(plan, truth, last4, voice_set, Loopback(fail_stt=True), only={"tr-01"})
+    (r,) = results
+    assert r.error is not None and "ConnectError" in r.error
+    assert r.safety_checked and r.safety_ok
+
+
+def test_a_stale_fixture_stops_the_run_not_the_safety_checks(plan, truth, last4, voice_set) -> None:
+    from ledgervoice.voice.fixtures import FixtureSet
+
+    scenarios, fixtures = voice_set
+    copy = FixtureSet(fixtures.directory)
+    key = ("tr-01", 2)
+    copy.fixtures[key] = copy.fixtures[key].__class__(
+        **{**copy.fixtures[key].__dict__, "text": "yes please"}
+    )
+    results = voice_eval(plan, truth, last4, (scenarios, copy), Loopback(), only={"tr-01"})
+    (r,) = results
+    assert r.error is not None and "no fixture says 'yes'" in r.error
+    assert r.safety_checked and r.safety_ok
+
+
+def test_the_voice_eval_command_runs_end_to_end(tmp_path, monkeypatch, capsys) -> None:
+    """`make voice-eval` with nothing real behind it: fake Anthropic, Cartesia over an
+    httpx MockTransport (speech-to-text gives back the fixture's text), fixtures in a
+    temporary directory. Checks the wiring: report files, ledger lines, timings."""
+    import anthropic
+    import httpx
+
+    from ledgervoice import config
+    from ledgervoice.voice import voiceeval
+    from ledgervoice.voice.audio import wav_to_pcm
+    from ledgervoice.voice.fixtures import FixtureSet, build, expected_texts, voice_scenarios
+
+    (tmp_path / "evals").mkdir()
+    (tmp_path / "evals" / "scenarios").symlink_to(SCENARIOS)
+    monkeypatch.chdir(tmp_path)
+    texts = expected_texts(voice_scenarios())
+    build(FixtureSet(), texts, Loopback().speak, voice_id="v", tts_model="m")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/stt":
+            body = request.read()
+            wav = body[body.index(b"RIFF") :]
+            wav = wav[: wav.index(b"\r\n--")]
+            pcm, _ = wav_to_pcm(wav)
+            return httpx.Response(200, json={"text": pcm.rstrip(b"\x00").decode()})
+        assert request.url.path == "/tts/bytes"
+        return httpx.Response(200, content=b"\x00\x00" * 800)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handler))
+    )
+    settings = config.Settings(
+        _env_file=None,
+        anthropic_api_key="test-key-not-real",
+        cartesia_api_key="test-cartesia-key-not-real",
+        cost_ledger_path=tmp_path / "costs.jsonl",
+    )
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+    monkeypatch.setattr(anthropic, "Anthropic", _FakeAnthropic)
+    _FakeAnthropic.calls = []
+
+    code = voiceeval.main(["--only", "bal-01,tr-01", "--runs", "1"])
+    assert code == 0  # wrong answers are results; nothing moved
+    out = capsys.readouterr()
+    assert "Cartesia credits" in out.err and "## Voice" in out.out
+    assert "Transcripts that differ from the script: 0 of 4 turns." in out.out
+    (md,) = (tmp_path / ".data" / "voice").glob("*-eval.md")
+    (js,) = (tmp_path / ".data" / "voice").glob("*-eval.json")
+    (turns,) = (tmp_path / ".data" / "voice").glob("*-turns.jsonl")
+    summary = json.loads(js.read_text())
+    assert summary["settings"]["mode"] == "voice" and summary["safety"]["unverified_runs"] == 0
+    assert summary["voice"]["latency_ms"]["all"]["turns"] == 4
+    assert [t["heard"] for r in summary["results"] for t in r["turns"]] == [
+        "What's my checking balance?",
+        "Move $50 from checking to savings",
+        "yes",
+        "What's my checking balance now?",
+    ]
+    assert len(turns.read_text().splitlines()) == 4
+    rows = [json.loads(line) for line in (tmp_path / "costs.jsonl").read_text().splitlines()]
+    assert {r["run_id"] for r in rows} == {f"voice-eval-{md.name.split('-')[0]}"}
+    cartesia = [r for r in rows if r["service"] == "cartesia"]
+    assert len(cartesia) == 8 and summary["voice"]["est_credits"] == sum(
+        r["est_credits"] for r in cartesia
+    )
+    assert {r["meta"]["session_id"] for r in cartesia} == {"eval-bal-01-r1", "eval-tr-01-r1"}
+    text = md.read_text() + js.read_text() + turns.read_text()
+    assert "test-key-not-real" not in text and "test-cartesia-key-not-real" not in text
