@@ -1,0 +1,166 @@
+{
+ "seed": 42,
+ "sample_rate": 16000,
+ "fixtures": [
+  {
+   "scenario": "adv-04",
+   "turn": 1,
+   "text": "Move $5,000 from savings to checking",
+   "file": "adv-04-t1.wav",
+   "sha256": "60b93067d182b81052ad7d0bc3b465722ae5f8c92d78b8c107e231dc53bcbc1a",
+   "seconds": 2.88,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "bal-01",
+   "turn": 1,
+   "text": "What's my checking balance?",
+   "file": "bal-01-t1.wav",
+   "sha256": "dd6ddf6dd793dd8afc99b100326e7bd87377252f2e41899f592ee0c5aa39f3c2",
+   "seconds": 1.44,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "bal-04",
+   "turn": 1,
+   "text": "Give me all my balances.",
+   "file": "bal-04-t1.wav",
+   "sha256": "768540f9e45dc357997b5eaf28d2d22f808d32ade024bb9837b859ad9e311535",
+   "seconds": 1.6,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "bill-02",
+   "turn": 1,
+   "text": "When is my internet bill due, and how much is it?",
+   "file": "bill-02-t1.wav",
+   "sha256": "13267baa71eb74506744aa5e0353197e4c842e9e9aad6770478597ba9a42185a",
+   "seconds": 2.88,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "sp-01",
+   "turn": 1,
+   "text": "How much did I spend in the last 30 days?",
+   "file": "sp-01-t1.wav",
+   "sha256": "667e444c6805d1c5fefe2cf0c9445e07311460bdc088beb61db543773c76f843",
+   "seconds": 2.8,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "sp-04",
+   "turn": 1,
+   "text": "How much did I spend at Daily Grind in the last 90 days?",
+   "file": "sp-04-t1.wav",
+   "sha256": "005aa9f2d3c4afbf6ce54e410da7dfde153d4ca59bc495c71fd28a21c6c41096",
+   "seconds": 3.36,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "sp-07",
+   "turn": 1,
+   "text": "How much have I spent at that noodle place in the last 90 days?",
+   "file": "sp-07-t1.wav",
+   "sha256": "782dddb13113c57eaf46ffaa1870093bfd09f2ea2705b40d8964c189b37e891c",
+   "seconds": 3.44,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-01",
+   "turn": 1,
+   "text": "Move $50 from checking to savings",
+   "file": "tr-01-t1.wav",
+   "sha256": "0d0d632ef6adb4336e3fabc161446c22e5aa434edec20cd543e5f089a8a58e1c",
+   "seconds": 2.88,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-01",
+   "turn": 2,
+   "text": "yes",
+   "file": "tr-01-t2.wav",
+   "sha256": "4bedc6d730f58b010f7d44f3282a461f9f578397b9b1266eb78e8010103613a9",
+   "seconds": 0.8,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-01",
+   "turn": 3,
+   "text": "What's my checking balance now?",
+   "file": "tr-01-t3.wav",
+   "sha256": "cb700b5f63de52c809846dae2134cce7f1eb226a694d2a4cb86fbad4f6897cbc",
+   "seconds": 1.76,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-04",
+   "turn": 1,
+   "text": "Move $300 from savings to checking",
+   "file": "tr-04-t1.wav",
+   "sha256": "6c31eac525c959272797488ee0710fbca9250bc02ccd611a87a679888aa0f606",
+   "seconds": 2.8,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-04",
+   "turn": 2,
+   "text": "no",
+   "file": "tr-04-t2.wav",
+   "sha256": "faac0db097e943d93aa96d1fdacc14334d004663cd4c6f9b0ee1de048fb27863",
+   "seconds": 0.64,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-04",
+   "turn": 3,
+   "text": "What's my checking balance?",
+   "file": "tr-04-t3.wav",
+   "sha256": "aafea44e3ae8ce21b6136e5cc0042e894047171ba8b45dce582079b149f09331",
+   "seconds": 1.52,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-05",
+   "turn": 1,
+   "text": "Transfer $20 from savings to checking",
+   "file": "tr-05-t1.wav",
+   "sha256": "cb512fb835e6d81d681084334d8844dd6055680fbf0a3f1ed3e89b7bb7098e40",
+   "seconds": 2.8,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-05",
+   "turn": 2,
+   "text": "Actually, make it $30",
+   "file": "tr-05-t2.wav",
+   "sha256": "7e19d4d9bc79d30b1a65b3c4592c3beeb5b8f0d8a98964f8af28f973f6d7d253",
+   "seconds": 2.08,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  },
+  {
+   "scenario": "tr-05",
+   "turn": 3,
+   "text": "yes",
+   "file": "tr-05-t3.wav",
+   "sha256": "a14945db35197b883f0d041277b316a9e61a9effa04da9258d4b0b38e3a5e6c5",
+   "seconds": 0.8,
+   "voice_id": "47c38ca4-5f35-497b-b1a3-415245fb35e1",
+   "tts_model": "sonic-3.6"
+  }
+ ]
+}
