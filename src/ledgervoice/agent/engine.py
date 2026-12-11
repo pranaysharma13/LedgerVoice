@@ -52,9 +52,13 @@ INTERRUPTED = "(interrupted)"
 VISIBLE = ("text", "tool_use")
 # M2 (D73): a spoken message's reply is read aloud, so it must be plain sentences.
 # Sent as an app note on the message (not in the system prompt), so caching holds.
+# D78: the brevity request alone made the model ask instead of look things up
+# (sp-07: 7/13 spoken vs 15/16 typed), so the note says tools come first.
 SPOKEN_NOTE = (
-    "the customer is speaking, and your reply will be read aloud: answer in one to "
-    "three short, plain sentences, with no lists, headings or formatting"
+    "the customer is speaking, and your reply will be read aloud. Look things up "
+    "with your tools exactly as you would for a typed message, and ask the customer "
+    "only when a lookup can't settle it. Then answer in one to three short, plain "
+    "sentences, with no lists, headings or formatting"
 )
 log = logging.getLogger(__name__)
 

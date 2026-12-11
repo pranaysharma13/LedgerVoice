@@ -311,6 +311,14 @@ def test_a_spoken_message_carries_the_spoken_note(world: World) -> None:
     assert user_blocks(world.model) == [f"[App note: {SPOKEN_NOTE}]", "hello"]
 
 
+def test_the_spoken_note_keeps_tools_first() -> None:
+    """D78: asking only for brevity made the model ask "which one?" instead of
+    looking it up, so the note must say tools come first and brevity after."""
+    assert "Look things up with your tools exactly as you would" in SPOKEN_NOTE
+    assert "only when a lookup can't settle it" in SPOKEN_NOTE
+    assert SPOKEN_NOTE.index("Look things up") < SPOKEN_NOTE.index("one to three")
+
+
 def test_a_typed_message_has_no_spoken_note(world: World) -> None:
     world.model.steps = [Step(text=["Hi."])]
     list(world.conversation.send("hello", source="typed"))
